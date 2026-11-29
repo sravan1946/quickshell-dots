@@ -1,0 +1,3 @@
+#!/bin/bash
+# sudo → sudo -A, so the password is asked in the bar's auth card (bar-askpass).
+exec /usr/bin/sudo -A "$@"
