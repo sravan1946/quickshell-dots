@@ -781,6 +781,25 @@ Scope {
         }
         Connections { target: EmojiState.data; function onSummoned() { win.summon("emoji") } }
         Connections { target: GlyphState.data; function onSummoned() { win.summon("glyph") } }
+        // a launch from the launchpad (Launchpad.qml): "Launching …" drops out of the clock like a copy
+        Connections {
+            target: LaunchState
+            function onLaunched() {
+                if (Hyprland.focusedMonitor?.name !== scope.modelData.name || win.authing) return
+                win.pinned = false
+                card.attach(win.hits.cal, "launched")
+                launchT.restart()
+            }
+        }
+        Timer {
+            id: launchT
+            interval: Settings.osdTimeout
+            onTriggered: {
+                if (!card.open || card.key !== "launched") return
+                if (cardHover.hovered) restart()
+                else win.hide()
+            }
+        }
         Timer {
             id: clipT
             interval: Settings.osdTimeout

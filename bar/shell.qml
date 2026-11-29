@@ -51,6 +51,7 @@ ShellRoot {
     WallPicker {}
     ThemePicker {}
     KeyHelp {}
+    Launchpad {}
     Shot {}
 
     IpcHandler {
