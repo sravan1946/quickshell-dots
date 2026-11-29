@@ -13,6 +13,12 @@
 // mask`), and the glow stays out of it: the card is see-through enough to show a border lit
 // underneath it, which read as the bar's own wave running down the card from the wrong side.
 //
+// It also draws steady rings for claude-island (`beatglow ring <address> <r> <g> <b>`): a thin
+// outline on the terminal of a Claude session that finished or wants you, on any window, focused
+// or not. The island drew that as a layer-shell overlay first, which stood still while a
+// workspace swipe slid the window out from under it -- only the compositor knows where a window
+// is mid-animation, so the ring lives here, where workspaceOffset already moves it.
+//
 // Build: make (see Makefile). Load: hyprctl plugin load ~/.config/hypr/plugins/beatglow/beatglow.so
 
 #define WLR_USE_UNSTABLE
@@ -58,6 +64,7 @@ static struct {
     std::array<float, 3>          c1 = {0.8f, 0.6f, 1.f}, c2 = {0.5f, 0.6f, 1.f};   // the kick's colour, the cover's second
     std::map<std::string, double> origins;            // monitor name -> global x the wave starts at
     std::map<std::string, std::array<float, 5>> masks; // monitor name -> the bar card's box: global x, y, w, h, corner radius
+    std::map<uintptr_t, std::array<float, 3>>   rings; // window address -> claude-island's ring colour
 } g_state;
 
 static constexpr float GLOW = 22.f;   // bloom reach outside the border, logical px
@@ -83,6 +90,16 @@ static bool anyLive() {
     return false;
 }
 
+static void damageWindow(uintptr_t addr) {
+    for (const auto& w : Desktop::windowState()->windows())
+        if ((uintptr_t)w.get() == addr && validMapped(w))
+            for (const auto& d : w->presentation().decorations())
+                if (d->getDisplayName() == "beatglow")
+                    d->damageEntire();
+}
+
+// `beatglow ring <address> <r> <g> <b>`: a steady ring on that window (address as hyprctl clients
+// prints it, 0x...); `beatglow ring <address>` alone: off; `beatglow ring` alone: all off
 // `beatglow beat <strength> <v0> <v1> <bend> <fade> <head> <tail> <r1> <g1> <b1> <r2> <g2> <b2> [monitor=x ...]`
 // `beatglow mask <monitor> <x> <y> <w> <h> <radius>`: keep out of that box (global logical px);
 // `beatglow mask <monitor>` alone: no box there any more
@@ -90,6 +107,24 @@ static IPC::Socket1::SResponse onCommand(const IPC::Socket1::SRequest& req) {
     std::istringstream in(req.command);
     std::string        cmd, sub;
     in >> cmd >> sub;
+    if (sub == "ring") {
+        std::string a;
+        if (!(in >> a)) {
+            const auto old = g_state.rings;
+            g_state.rings.clear();
+            for (const auto& [k, _] : old)
+                damageWindow(k);
+            return "ok";
+        }
+        const uintptr_t      addr = std::strtoull(a.c_str(), nullptr, 16);
+        std::array<float, 3> c;
+        if (in >> c[0] >> c[1] >> c[2])
+            g_state.rings[addr] = c;
+        else
+            g_state.rings.erase(addr);
+        damageWindow(addr);
+        return "ok";
+    }
     if (sub == "mask") {
         std::string          mon;
         std::array<float, 5> m;
@@ -102,7 +137,7 @@ static IPC::Socket1::SResponse onCommand(const IPC::Socket1::SRequest& req) {
         return "ok";
     }
     if (sub != "beat")
-        return "usage: beatglow beat <strength> <v0> <v1> <bend> <fade> <head> <tail> <r1> <g1> <b1> <r2> <g2> <b2> [monitor=x ...] | beatglow mask <monitor> [x y w h radius]";
+        return "usage: beatglow beat <strength> <v0> <v1> <bend> <fade> <head> <tail> <r1> <g1> <b1> <r2> <g2> <b2> [monitor=x ...] | beatglow mask <monitor> [x y w h radius] | beatglow ring [address [r g b]]";
 
     SBeat b{Clock::now(), 0};
     float v0, v1, bend, fade, head, tail;
@@ -134,6 +169,7 @@ static IPC::Socket1::SResponse onCommand(const IPC::Socket1::SRequest& req) {
 //   [6] x: wave origin, px from the border box's left  y: v0  z: v1  w: px per logical px
 //   [7] x: bend  y: fade  z: head (logical px; fade 0 = never)  w: tail (s)
 //   [8] the bar card to keep out of: x0, y0, x1, y1 in px of this box (x1 <= x0: none)  [9] x: its corner radius, px
+//       yzw: claude-island's ring colour (all 0: no ring)
 static const char* VERT = R"(#version 300 es
 uniform mat3 proj;
 in vec2 pos;
@@ -219,7 +255,9 @@ void main() {
         }
     flash = min(flash, 1.0);
     after = min(after, 1.0);
-    if (flash + after < 0.003) discard;
+    vec3 ringc = gradient[9].yzw;
+    bool ringOn = ringc.r + ringc.g + ringc.b > 0.0;
+    if (flash + after < 0.003 && !ringOn) discard;
 
     vec3  c1 = gradient[4].rgb, c2 = gradient[5].rgb;
     // the line cools from the kick's colour towards the cover's second, with more colour than the
@@ -242,6 +280,15 @@ void main() {
     vec4 c = vec4(bc * ba, ba);
     c = vec4(kc * ia, ia) + c * (1.0 - ia);
     c = vec4(lc * la, la) + c * (1.0 - la);
+
+    // claude-island's ring, under the beat: the border line in its colour and a short bloom that
+    // stays inside the window gap (~6 logical px), not the beat's full reach
+    if (ringOn) {
+        float ringb = step(0.0, sd) * exp(-o / (2.2 * sc)) * 0.6 * smoothstep(9.0 * sc, 5.0 * sc, o);
+        vec4  ringv = vec4(ringc * ringb, ringb);
+        ringv = vec4(ringc * line, line) + ringv * (1.0 - line);
+        c = c + ringv * (1.0 - c.a);
+    }
 
     // nothing under the bar's card (it would show through it)
     vec4 mb = gradient[8];
@@ -327,9 +374,13 @@ class CBeatGlow : public IHyprWindowDecoration {
         g_pHyprRenderer->damageBox(outerBox(m_window->presentation().renderPresentation()).expand(2));
     }
 
+    bool beating(const PHLWINDOW& w) {
+        return w == Desktop::focusState()->window() && g_state.origins.contains(w->m_monitor->m_name) && anyLive();
+    }
+
     bool shouldDraw() {
         const auto w = m_window.lock();
-        return validMapped(w) && w == Desktop::focusState()->window() && w->m_monitor && g_state.origins.contains(w->m_monitor->m_name) && anyLive();
+        return validMapped(w) && w->m_monitor && (g_state.rings.contains((uintptr_t)w.get()) || beating(w));
     }
 
     void draw(Render::CRenderContext& ctx, PHLMONITOR, float const& a, const Render::SWindowRenderPresentation& pres) override {
@@ -341,7 +392,11 @@ class CBeatGlow : public IHyprWindowDecoration {
         const auto w   = m_window.lock();
         const auto mon = ctx.m_data.pMonitor.lock();
         const auto sh  = shader();
-        if (!w || !mon || !sh || !w->m_monitor || !g_state.origins.contains(w->m_monitor->m_name) || ctx.m_data.damage.empty())
+        if (!w || !mon || !sh || !w->m_monitor || ctx.m_data.damage.empty())
+            return;
+        const bool beat = beating(w);
+        const auto ring = g_state.rings.find((uintptr_t)w.get());
+        if (!beat && ring == g_state.rings.end())
             return;
 
         const float sc     = mon->m_scale;
@@ -355,13 +410,18 @@ class CBeatGlow : public IHyprWindowDecoration {
         const float rounding = w->presentation().rounding() > 0 ? (w->presentation().rounding() + border) * sc : 0;
         // wave origin (the window's own screen's, even where it spills onto another), px from
         // the border box's left edge
-        const float ox = (g_state.origins.at(w->m_monitor->m_name) - (layout.x + GLOW)) * sc;
+        const auto  org = g_state.origins.find(w->m_monitor->m_name);
+        const float ox  = org == g_state.origins.end() ? 0.f : (org->second - (layout.x + GLOW)) * sc;
 
         std::vector<float> data(40, 0.f);
-        for (size_t k = 0; k < 8; ++k) {
+        // beats only on the focused window; a ring on any other window must not carry them along
+        for (size_t k = 0; beat && k < 8; ++k) {
             data[k]     = ageOf(g_state.beats[k]);
             data[8 + k] = g_state.beats[k].strength;
         }
+        if (ring != g_state.rings.end())
+            for (size_t i = 0; i < 3; ++i)
+                data[37 + i] = ring->second[i];
         for (size_t i = 0; i < 3; ++i) {
             data[16 + i] = g_state.c1[i];
             data[20 + i] = g_state.c2[i];
