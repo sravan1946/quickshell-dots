@@ -67,12 +67,15 @@ file came from a package or the app installed it itself.
 **sudo uses the same card.** `sudo/` holds a PAM stack for `/etc/pam.d/sudo` (finger first, then
 the password) with a small root hook that tells the bar where sudo's auth is, and
 `bar-askpass` (as `SUDO_ASKPASS`) that takes the password from the card instead of a dialog.
-A terminal `sudo` still gets the finger ring; its password stays in the terminal.
+`sudo/sudo` is a wrapper that runs `/usr/bin/sudo -A`; linked ahead of `/usr/bin` on `PATH`, a
+terminal `sudo` asks in the card too (after the finger ring). `/usr/bin/sudo` keeps the password
+in the terminal, which is the way in when the bar is down.
 
 ```sh
 sudo install -o root -g root -m755 sudo/sudo-bar-hook /usr/local/bin/sudo-bar-hook   # root-owned: PAM runs it as root
 sudo install -o root -g root -m644 sudo/sudo.pam /etc/pam.d/sudo
 ln -s "$PWD/sudo/bar-askpass" ~/.local/bin/bar-askpass   # and SUDO_ASKPASS=~/.local/bin/bar-askpass
+ln -s "$PWD/sudo/sudo" ~/.local/bin/sudo                 # ~/.local/bin must come before /usr/bin on PATH
 ```
 
 **Power menu.** The screen blurs, a big clock shows the date and uptime, and a pill of actions
@@ -158,6 +161,10 @@ ln -s "$PWD"/systemd/quickshell-bar{,-reload}.service "$PWD"/systemd/quickshell-
 ln -s "$PWD/hypr/beatglow" ~/.config/hypr/plugins/beatglow
 systemctl --user daemon-reload
 systemctl --user enable --now quickshell-bar-reload.path   # reload the bar when files change
+
+# convertibles only: rotate panel, touchscreen and stylus with the accelerometer
+ln -s "$PWD/systemd/tablet-rotate.service" ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now tablet-rotate.service
 
 make -C hypr/beatglow                                # optional: the window-border wave
 ```
