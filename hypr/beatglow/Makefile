@@ -20,7 +20,8 @@ KEEP = ls -t beatglow-*.so | tail -n +4 | xargs -r rm -f
 beatglow.so: beatglow-$(COMMIT).so
 	cp $< $@.tmp && mv $@.tmp $@   # a new inode: never rewrite a .so Hyprland has mapped
 
-beatglow-$(COMMIT).so: main.cpp
+# version.h too: a pkgrel rebuild (new deps, same commit) needs a new build
+beatglow-$(COMMIT).so: main.cpp $(HYPR_VERSION_H)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) main.cpp -o $@.tmp `pkg-config --cflags $(DEPS)`
 	mv $@.tmp $@
 	$(KEEP)
@@ -28,8 +29,8 @@ beatglow-$(COMMIT).so: main.cpp
 # that release's headers, fetched once into ~/.cache/beatglow/<commit> (the package is ~50 MB)
 HDRS = $(HOME)/.cache/beatglow/$(RUNNING)
 running:
-	@[ -f beatglow-$(RUNNING).so ] && [ beatglow-$(RUNNING).so -nt main.cpp ] && exit 0; \
-	if [ "$(RUNNING)" = "$(COMMIT)" ]; then $(MAKE) -s beatglow-$(COMMIT).so; exit; fi; \
+	@if [ "$(RUNNING)" = "$(COMMIT)" ]; then $(MAKE) -s beatglow-$(COMMIT).so; exit; fi; \
+	[ -f beatglow-$(RUNNING).so ] && [ beatglow-$(RUNNING).so -nt main.cpp ] && exit 0; \
 	if [ ! -f "$(HDRS)/usr/include/hyprland/src/version.h" ]; then \
 		echo "fetching Hyprland $(RUNNING_TAG)'s headers"; rm -rf "$(HDRS)"; mkdir -p "$(HDRS)" && \
 		curl -sfL "https://archive.archlinux.org/packages/h/hyprland/hyprland-$(RUNNING_TAG)-1-x86_64.pkg.tar.zst" | tar --zstd -xf - -C "$(HDRS)" usr/include/hyprland || { rm -rf "$(HDRS)"; exit 1; }; \
