@@ -176,6 +176,9 @@ Panel {
             Text {
                 anchors.centerIn: parent
                 text: cell.modelData.ch
+                // native, not Qt's distance fields: every search shows glyphs not drawn yet, and
+                // building a field per new glyph pinned the bar's thread (~6x CPU, 1 GB peak)
+                renderType: Text.NativeRendering
                 font { family: p.src.font; pixelSize: p.src.size }
                 color: p.src.tinted ? (cell.index === p.sel ? Look.text : Qt.alpha(Look.text, 0.8)) : Look.text
             }
@@ -202,6 +205,7 @@ Panel {
             Text {
                 anchors.centerIn: parent
                 text: p.cur?.ch ?? ""
+                renderType: Text.NativeRendering
                 font { family: p.src.font; pixelSize: p.src.size + 6 }
                 color: Look.text
             }
