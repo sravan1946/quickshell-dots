@@ -25,7 +25,7 @@ ShaderEffect {
     readonly property vector4d r0: radii(islands[0])
     readonly property vector4d r1: radii(islands[1])
     readonly property vector4d r2: radii(islands[2])
-    // the card as goo.frag draws it
+    // the card as island.frag draws it
     readonly property real attach: card.shown && card.isl ? islands.indexOf(card.isl) : -1
     readonly property vector4d body: Qt.vector4d(card.x, card.y, card.width, card.height)
     readonly property vector4d bodyR: card.bodyR

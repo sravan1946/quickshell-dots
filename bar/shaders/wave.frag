@@ -1,7 +1,7 @@
 #version 440
 // Each kick's wave (islands/Wave.qml), drawn over everything in the bar: the islands, their
 // contents, the card and its panel. It lights one outline, the three islands plus the card
-// merged with the island it hangs from (the same smooth minimum as goo.frag), so the light
+// merged with the island it hangs from (the same smooth minimum as island.frag), so the light
 // runs along the whole bar and, where the card hangs, down its sides and along its foot.
 // How far the light has come is measured ALONG that outline: across the bar from the music
 // (`ox`) until it meets the card, then round the card's edge from the neck nearer the music all

@@ -72,6 +72,8 @@ Scope {
 
         // ---------------- hover and the card: the controller every Hit reports to ----------------
         readonly property var ctl: win
+        // (the glass reads the wallpaper from here: Island)
+        readonly property Item wall: wallItem
         property Item hot: null          // the item the card hangs from
         property Item pending: null      // waiting out the first rest
         readonly property bool open: card.open
@@ -168,6 +170,8 @@ Scope {
                 id: left
                 align: "left"
                 join: card.joinOf(left)
+                card: card
+                neighbours: [centre, right]
                 bl: card.cornerL(left)
                 br: card.cornerR(left)
                 Isle { parent: left.deco; island: left
@@ -309,6 +313,8 @@ Scope {
                 id: centre
                 align: "center"
                 join: card.joinOf(centre)
+                card: card
+                neighbours: [left, right]
                 bl: card.cornerL(centre)
                 br: card.cornerR(centre)
 
@@ -416,6 +422,9 @@ Scope {
                 align: "right"
                 alarms: [PrivState.mics.length > 0 ? Look.alert : null, PrivState.capturing ? Look.urgent : null].filter(c => c)
                 join: card.joinOf(right)
+                card: card
+                neighbours: [left, centre]
+                marks: [micMark, castMark]      // they bud off as droplets of the island's glass
                 bl: card.cornerL(right)
                 br: card.cornerR(right)
 
@@ -428,10 +437,10 @@ Scope {
                         padX: 4
                         spacing: 6
                         Component.onCompleted: win.register(this)
-                        G { visible: PrivState.mics.length > 0; glyph: 0xF036C; color: Look.alert }
-                        G { visible: PrivState.capturing; glyph: 0xF0379; color: Look.urgent }
+                        G { id: micMark; visible: PrivState.mics.length > 0; glyph: 0xF036C; color: Look.alert }
+                        G { id: castMark; visible: PrivState.capturing; glyph: 0xF0379; color: Look.urgent }
                     }
-                    Sep {}
+                    Sep { opacity: 1 - right.bodyT }   // the body's end has pulled past it
                 }
                 Hit {
                     key: "net"
@@ -762,8 +771,22 @@ Scope {
             }
         }
 
+        // a new notification: the bar leans in towards the bell and a ripple runs out along the
+        // islands (Ripple). The loader is active only while it plays; the card draws over it.
+        Loader {
+            id: ripple
+            active: false
+            sourceComponent: Ripple { content: bar; onFinished: ripple.active = false }
+            function play() {
+                active = true
+                const c = bell.mapToItem(bar, bell.width / 2, bell.height / 2)
+                item.play(c.x, c.y)
+            }
+        }
+
         // ---------------- the card ----------------
         Card { id: card; ctl: win; islands: [left, centre, right] }
+        Wall { id: wallItem }
         // Hyprland blurs this surface only while a card is out: it is full-screen and redraws with
         // every music frame, and a standing blur re-blurred the whole screen each frame (~7 GPU
         // points). Mirrors the islands_blur rule in hyprland.lua, which ships blur = false.
@@ -907,6 +930,7 @@ Scope {
             // a critical one interrupts another card, unless the pointer is on it
             if (card.open && card.key !== "toast" && !(NoteState.holding && !cardHover.hovered)) return
             card.attach(bell, "toast")
+            ripple.play()
             toastT.restart()
         }
         onVisibleChanged: dropIfAny()

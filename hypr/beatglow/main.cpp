@@ -19,6 +19,15 @@
 // workspace swipe slid the window out from under it -- only the compositor knows where a window
 // is mid-animation, so the ring lives here, where workspaceOffset already moves it.
 //
+// And it tells the bar where a workspace swipe is, for the workspace lens (islands/Workspaces.qml):
+// Hyprland reports the new workspace only when the swipe ends, so while a 3-finger swipe is held
+// (and through the release animation, until it has settled) each frame that changed anything
+// posts `wsslide>>MONITOR,ID:FRAC,ID:FRAC,...` on socket2: every numbered workspace of that
+// monitor that is partly on screen, with its offset as a fraction of the monitor's width,
+// positive = displaced to the right (swiping from 4 towards 5 reads `4:-0.5,5:0.5` halfway), so
+// the lens sits at the sum of each button's x weighted by 1-|FRAC|. `wsslide>>MONITOR,end` when
+// everything has settled. Only swipes report; keyboard and click switches slide without a word.
+//
 // Build: make (see Makefile). Load: hyprctl plugin load ~/.config/hypr/plugins/beatglow/beatglow.so
 
 #define WLR_USE_UNSTABLE
@@ -26,6 +35,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <map>
 #include <sstream>
 
@@ -33,6 +43,9 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
+#include <hyprland/src/managers/input/UnifiedWorkspaceSwipeGesture.hpp>
+#include <hyprland/src/state/workspace/State.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
@@ -476,6 +489,72 @@ std::vector<UP<IPassElement>> CBeatGlowPass::draw(Render::CRenderContext& ctx) {
     return {};
 }
 
+// ---- workspace swipes, for the bar's lens ------------------------------------------------------
+
+struct SSlide {
+    bool        on = false;   // a swipe (or its release animation) is being reported
+    std::string last;         // what was last posted
+    std::chrono::steady_clock::time_point released{};   // when the fingers lifted (epoch: still held)
+};
+static std::map<std::string, SSlide> g_slides;   // by monitor name
+
+// Runs on every frame of every monitor: at rest it is one bool and one map lookup.
+static void reportSlide(PHLMONITOR mon) {
+    const bool gesture = g_pUnifiedWorkspaceSwipe->isGestureInProgress();
+    if (!gesture && g_slides.empty())
+        return;
+    auto it = g_slides.find(mon->m_name);
+    if (it == g_slides.end()) {
+        // a swipe begins on the focused monitor
+        if (!gesture || Desktop::focusState()->monitor() != mon)
+            return;
+        it = g_slides.emplace(mon->m_name, SSlide{}).first;
+    }
+    auto& slide = it->second;
+
+    // offsets are in the monitor's logical px, workspaces a monitor width (plus gaps_workspaces,
+    // taken as 0 here) apart: that is what the swipe sets them to, and what the renderer shifts by
+    std::map<uint32_t, double> parts;   // by id
+    bool                       moving = false;
+    const auto                 active = mon->m_activeWorkspace;
+    for (const auto& w : State::Workspace::state()->workspaces()) {
+        if (w->m_monitor.lock() != mon || !w->m_renderOffset)
+            continue;
+        const bool animated = w->m_renderOffset->isBeingAnimated();
+        moving              = moving || animated;
+        const auto id       = w->numberedID();
+        const auto off      = w->m_renderOffset->value();
+        // an idle workspace that is not on screen has offset 0 too
+        if (!id || !(w == active || w->m_forceRendering || w->visible() || animated) || std::abs(off.x) >= mon->m_size.x || std::abs(off.y) >= 1)
+            continue;
+        parts[*id] = off.x / mon->m_size.x;
+    }
+
+    std::string data;
+    for (const auto& [id, frac] : parts)
+        data += std::format("{}{}:{:.3f}", data.empty() ? "" : ",", id, frac);
+    if (data != slide.last) {
+        slide.last = data;
+        IPC::Socket2::sock()->postEvent({"wsslide", std::format("{},{}", mon->m_name, data)});
+    }
+
+    if (gesture) {
+        slide.released = {};   // a new swipe caught the last one's release animation
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (slide.released == std::chrono::steady_clock::time_point{})
+        slide.released = now;
+    // a release animation that never settles must not keep frames coming for ever
+    const bool late = now - slide.released > std::chrono::seconds(2);
+    if (!late && (moving || (active && active->m_renderOffset && std::abs(active->m_renderOffset->value().x) > 0.5))) {
+        mon->scheduleFrame();   // the release animation must be seen to settle
+        return;
+    }
+    IPC::Socket2::sock()->postEvent({"wsslide", std::format("{},end", mon->m_name)});
+    g_slides.erase(it);
+}
+
 // ---- plugin ----------------------------------------------------------------------------------
 
 static void decorate(PHLWINDOW w) {
@@ -500,7 +579,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     static auto onOpen = Event::bus()->m_events.window.open.listen([](PHLWINDOW w) { decorate(w); });
     // keep frames coming on the focused window while a beat is still lighting it
-    static auto onFrame = Event::bus()->m_events.render.pre.listen([](PHLMONITOR) {
+    static auto onFrame = Event::bus()->m_events.render.pre.listen([](PHLMONITOR mon) {
+        reportSlide(mon);
         if (!anyLive())
             return;
         if (const auto w = Desktop::focusState()->window(); w && validMapped(w))

@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs
 
 // Everything the island bar looks and moves like: colours (matugen's, from the wallpaper, so
@@ -44,6 +45,29 @@ Singleton {
     readonly property int item: 22           // an item inside an island
     readonly property int edge: 8            // left/right screen margin
     readonly property int reserve: top + h + 2   // what windows keep clear of
+
+    // ---- glass: the islands' and the card's lens (shaders/island.frag; the values are Liquid Glass
+    // UI's engine.ts: COHESION, BUD, GOOEY's sag) ----
+    readonly property real glassUnit: h / 120   // px per design unit of the reference's 120-high lens
+    readonly property color glassCard: Qt.rgba(surface.r, surface.g, surface.b, 0.58)   // the card's fill: the windows' blur shows through (> 0.4 or Hyprland won't blur under it)
+    readonly property color glassTint: Qt.rgba(surface.r, surface.g, surface.b, 0.6)   // over the wallpaper, so text reads
+    readonly property real glassVivid: 1.5      // saturation of what shows through
+    readonly property real glassSoft: Math.min(Math.max(1.2 * h, 2), 6)   // how soft the bridge between islands is, px
+    // the island's end pinching off droplets of its glass (BUD, SPRINGS.budBody/budOut/budIn) and the
+    // island sagging toward the card while its neck holds (GOOEY's trigger sag, halved for 26 px)
+    readonly property var bud: ({ wait: 0.117, lead: 0.05, stagger: 0.02, from: 0.5, seed: 0.35, grown: 0.55, grownStep: 0.05,
+        overshoot: 0.06, softness: 0.26, body: [9, 0.6], out: [10.8, 0.75], back: [31.46, 1] })
+    readonly property var sag: ({ px: 3, hx: 0.75, hy: 0.5, squashX: 1.6, squashY: 1 })
+    // the wallpaper's file (awww's symlink, resolved so a new wallpaper is a new URL); read again
+    // whenever matugen recolours, which every new wallpaper does
+    property string wall: ""
+    Process {
+        id: wallPath
+        command: ["readlink", "-f", (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/look/wall"]
+        running: true
+        stdout: StdioCollector { onStreamFinished: { const f = text.trim(); if (f && f !== Look.wall) Look.wall = f } }
+    }
+    Connections { target: Theme; function onDefsChanged() { wallPath.running = true } }
 
     // ---- motion (CRAFT.md rule 5): one table, one speed knob ----
     property real speed: 1                   // `qs -c bar ipc call islands slow 4` for checking motion
