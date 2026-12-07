@@ -16,9 +16,13 @@ Singleton {
         : [0xF091F, 0xF0922, 0xF0925, 0xF0928][Math.min(3, Math.floor(signal / 25))]
 
     // at most four characters, so the readout keeps one width: 0.4k 12k 980k 1.2M
+    // never more than four characters (9.9k, 999k, 9.9M, 999M, 9.9G), so the bar's fixed cells
+    // always hold it; a value that would round up to the next unit (999.6k) moves to it
     function short(b) {
-        const k = b / 1000
-        return k >= 1000 ? (k / 1000).toFixed(1) + "M" : k >= 10 ? Math.round(k) + "k" : k.toFixed(1) + "k"
+        const units = ["k", "M", "G"]
+        let v = b / 1000, i = 0
+        while (i < units.length - 1 && Math.round(v) >= 1000) { v /= 1000; i++ }
+        return (v < 9.95 ? v.toFixed(1) : Math.round(v)) + units[i]
     }
     // full form for the panel
     function rate(b) {

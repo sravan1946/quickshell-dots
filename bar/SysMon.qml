@@ -24,6 +24,12 @@ Singleton {
     property var hist: []          // last 60 [cpu, ram, temp] samples (2 min), for the graphs
     property var prev: []          // [busy, total] jiffies per cpu line of the last sample
 
+    // scripts/procs.py: top processes, GPU, clock and pressure. Runs only while a sys panel is
+    // open (it bumps `watchers`) or cpu/ram is pegged, so the bar can name the culprit.
+    property int watchers: 0
+    property var top: ({ cpu: [], mem: [], psi: [0, 0, 0], mhz: 0, gpu: -1, vram: [0, 0] })
+    readonly property bool hot: cpu > 90 || ram > 90
+
     // reload() is async (text() right after it is stale): parse in each onLoaded
     FileView {
         id: stat
@@ -76,6 +82,14 @@ Singleton {
         running: true
         command: ["sh", "-c", "grep -lE '^(k10temp|coretemp|zenpower)$' /sys/class/hwmon/*/name | head -1"]
         stdout: StdioCollector { onStreamFinished: if (text.trim()) thermal.path = text.trim().replace(/name$/, "temp1_input") }
+    }
+
+    Process {
+        running: root.watchers > 0 || root.hot
+        command: ["python3", Qt.resolvedUrl("scripts/procs.py").toString().replace("file://", ""), String(root.interval / 1000)]
+        stdout: SplitParser { onRead: l => { try { root.top = JSON.parse(l) } catch (e) {} } }
+        // the last reading stays when it stops, so the panel opens with the map drawn and
+        // updates a quarter second later
     }
 
     Timer {

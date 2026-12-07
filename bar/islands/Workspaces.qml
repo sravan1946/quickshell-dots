@@ -2,8 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 
-// Workspace numbers, each followed by the icons of the apps open on it (one per app), with
-// the accent "worm" behind the active one. Its two edges move
+// Workspace numbers, each with the app open there as a small icon on its corner (an empty one is
+// just its number), and the accent "worm" behind the active one. Its two edges move
 // separately: the one in the direction of travel leads, the other follows, so it stretches
 // and settles (CRAFT.md rule 20). Click a number to go there, scroll to step; a workspace
 // holding a window that wants attention gets an amber ring that breathes once a second.
@@ -98,8 +98,8 @@ Item {
                 property var arg: modelData
                 wash: false
                 tapOpens: false
-                padX: apps.length ? 7 : 0
-                spacing: 4
+                padX: occupied ? 5 : 0
+                spacing: 0
                 minWidth: 24
                 Component.onCompleted: ws.ctl?.register(this)
                 // follow the active button as neighbours come and go and its app icons change
@@ -119,7 +119,37 @@ Item {
                     visible: opacity > 0
                     Behavior on opacity { Anim { type: "effects"; duration: 600 * Look.speed } }
                 }
+                // the number first; the app open there as a small icon on its corner, cut out of the
+                // number by a ring of whatever is behind it (the island, or the worm on the active one)
+                Item {
+                    visible: w.occupied
+                    width: big.implicitWidth + 11
+                    height: Look.item
+                    T {
+                        id: big
+                        height: Look.item
+                        text: w.modelData.name
+                        font.pixelSize: Look.barText + 1
+                        font.weight: Font.Bold
+                        color: w.on ? Look.accentInk : w.urgent ? Look.urgent
+                            : w.hovered || w.hot ? Look.text : Look.dim
+                        Behavior on color { Fade {} }
+                    }
+                    Rectangle {
+                        x: big.implicitWidth - 1
+                        y: parent.height / 2 + 0.5
+                        width: 12; height: 12; radius: 6
+                        color: w.on ? Look.accent : Qt.rgba(Look.surface.r, Look.surface.g, Look.surface.b, 1)
+                        AppIcon {
+                            anchors.centerIn: parent
+                            appId: w.apps[0] ?? ""
+                            size: 10
+                            opacity: w.on || w.hovered || w.hot ? 1 : 0.8
+                        }
+                    }
+                }
                 T {
+                    visible: !w.occupied
                     height: Look.item
                     text: w.modelData.name
                     font.pixelSize: Look.barText
@@ -127,15 +157,6 @@ Item {
                     color: w.on ? Look.accentInk : w.urgent ? Look.urgent
                         : w.hovered || w.hot ? Look.text : w.occupied ? Look.dim : Look.faint
                     Behavior on color { Fade {} }
-                }
-                Repeater {
-                    model: w.apps
-                    AppIcon {
-                        required property string modelData
-                        appId: modelData
-                        size: 13
-                        opacity: w.on ? 1 : 0.8
-                    }
                 }
             }
         }

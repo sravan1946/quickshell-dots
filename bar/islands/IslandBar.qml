@@ -185,17 +185,42 @@ Scope {
                 }
 
                 Hit {
+                    id: sysHit
                     key: "sys"
                     spacing: 3
                     Component.onCompleted: win.register(this)
-                    onClicked: b => { if (b === Qt.LeftButton) { win.hide(); Util.run("kitty -e btop") } }
-                    // room for two digits (tabular), so a reading changing doesn't shift anything
-                    Ring { value: SysMon.cpu; base: Look.cpu }
+                    onClicked: b => { if (b === Qt.LeftButton) { win.hide(); Util.run("kitty -e htop") } }
+                    // cpu: the last minute as a trace in a soft track (the panel's graph in small);
+                    // memory: a slim level filling from the bottom. Numbers have room for two
+                    // digits (tabular), so a reading changing doesn't shift anything.
+                    readonly property color cpuCol: SysMon.cpu > 85 ? Look.alert : SysMon.cpu > 65 ? Look.urgent : Look.cpu
+                    readonly property color ramCol: SysMon.ram > 85 ? Look.alert : SysMon.ram > 70 ? Look.urgent : Look.ram
+                    Item {
+                        width: 22; height: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        Rectangle { anchors.fill: parent; radius: 4; color: Qt.alpha(Look.text, 0.1) }
+                        Trace { anchors.fill: parent; samples: 30; floor: 20; col: sysHit.cpuCol; lineWidth: 1.2; fill: 0.55; round: 4 }
+                    }
                     BT { text: Math.round(SysMon.cpu) + "%"; width: Math.max(implicitWidth, pct.advanceWidth("00%")); color: cpuHot.on ? Look.alert : Look.text }
-                    Item { width: 2; height: 1 }
-                    Ring { value: SysMon.ram; base: Look.ram }
+                    Culprit { on: cpuHot.on; row: SysMon.top.cpu[0] }
+                    Item { width: 1; height: 1 }
+                    Rectangle {
+                        width: 5; height: 14; radius: 2.5
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: Qt.alpha(Look.text, 0.16)
+                        Rectangle {
+                            anchors.bottom: parent.bottom
+                            width: parent.width; radius: 2.5
+                            height: Math.max(width, parent.height * Math.min(1, SysMon.ram / 100))
+                            color: sysHit.ramCol
+                            Behavior on height { Anim { type: "effects" } }
+                            Behavior on color { Fade {} }
+                        }
+                    }
                     BT { text: Math.round(SysMon.ram) + "%"; width: Math.max(implicitWidth, pct.advanceWidth("00%")); color: ramHot.on ? Look.alert : Look.text }
-                    // the rings warm with every spike; the number turns red only when it stays up
+                    Culprit { on: ramHot.on; row: SysMon.top.mem[0] }
+                    // the number turns red only when a reading stays up, and then names what's
+                    // doing it (SysMon runs procs.py while it's high)
                     Pinned { id: cpuHot; high: SysMon.cpu > 90 }
                     Pinned { id: ramHot; high: SysMon.ram > 90 }
                     FontMetrics { id: pct; font.family: Look.sans; font.pixelSize: Look.barText; font.features: ({ tnum: 1 }) }
@@ -207,6 +232,9 @@ Scope {
                     id: wins
                     // only the window you're in (nothing to show on an empty workspace)
                     key: focused ? "wins" : ""
+                    // the window card opens on a click, not when the pointer passes over the title
+                    hoverOpens: false
+                    onClicked: b => { if (b === Qt.LeftButton) win.toggle(this) }
                     Component.onCompleted: win.hits.wins = this
                     readonly property var focused: {
                         const a = Hyprland.activeToplevel
@@ -214,11 +242,11 @@ Scope {
                         return win.workspace?.toplevels.values[0] ?? null
                     }
                     AppIcon { appId: Apps.id(wins.focused); visible: !!wins.focused; size: 15 }
-                    // as wide as the title, up to 200; narrower when the island would otherwise reach the clock
+                    // as wide as the title, up to 150; narrower when the island would otherwise reach the clock
                     readonly property real room: win.roomL - win.restOf(left, wins) - (2 * padX + 15 + spacing)
                     readonly property real least: 2 * padX + 15 + spacing + appName.implicitWidth
                     Item {
-                        width: wins.focused ? Math.max(appName.implicitWidth, Math.min(appName.implicitWidth + 6 + winTitle.implicitWidth, 200, wins.room)) : appName.implicitWidth
+                        width: wins.focused ? Math.max(appName.implicitWidth, Math.min(appName.implicitWidth + 6 + winTitle.implicitWidth, 150, wins.room)) : appName.implicitWidth
                         height: Look.item
                         Row {
                             height: parent.height
@@ -233,7 +261,8 @@ Scope {
                                 id: winTitle
                                 width: Math.max(0, parent.parent.width - appName.width - 6)
                                 visible: width > 20
-                                text: wins.focused?.title ?? ""
+                                // not the raw title: the part that says what's in it (Apps.crumb)
+                                text: wins.focused && Apps.crumb(wins.focused) ? "›  " + Apps.crumb(wins.focused) : ""
                                 color: Look.dim
                                 elide: Text.ElideRight
                             }
@@ -329,6 +358,14 @@ Scope {
                             border.color: Look.accent
                             Behavior on color { Fade {} }
                         }
+                        // what it is, short
+                        BT {
+                            text: meeting.e?.title ?? ""
+                            width: Math.min(implicitWidth, 110)
+                            elide: Text.ElideRight
+                            color: meeting.near ? Look.warm : Look.dim
+                            Behavior on color { Fade {} }
+                        }
                         // a fixed cell, so 5m → 30m → now never moves the clock
                         BT {
                             width: meetM.advanceWidth("00m")
@@ -351,13 +388,51 @@ Scope {
                 }
             }
 
+            // the day as a hairline along the foot of the clock island: the accent fills as the day
+            // goes, today's meetings sit on it as warm ticks (dim once they're over)
+            Item {
+                parent: centre.deco
+                readonly property var today: (Cal.byDay[Qt.formatDate(clock.date, "yyyy-MM-dd")] ?? []).filter(e => !e.allDay)
+                readonly property real now: clock.date.getHours() * 60 + clock.date.getMinutes()
+                x: 14; width: parent.width - 28
+                y: parent.height - 4; height: 2
+                Rectangle { anchors.fill: parent; radius: 1; color: Qt.alpha(Look.text, 0.1) }
+                Rectangle { width: parent.width * parent.now / 1440; height: 2; radius: 1; color: Qt.alpha(Look.accent, 0.8) }
+                Repeater {
+                    model: parent.today
+                    Rectangle {
+                        required property var modelData
+                        readonly property date s: new Date(modelData.start)
+                        readonly property real at: s.getHours() * 60 + s.getMinutes()
+                        x: parent.width * at / 1440 - 1.5
+                        y: -1.5; width: 3; height: 5; radius: 1.5
+                        color: new Date(modelData.end) < clock.date ? Qt.alpha(Look.warm, 0.35) : Look.warm
+                    }
+                }
+            }
+
             Island {
                 id: right
                 align: "right"
+                alarms: [PrivState.mics.length > 0 ? Look.alert : null, PrivState.capturing ? Look.urgent : null].filter(c => c)
                 join: card.joinOf(right)
                 bl: card.cornerL(right)
                 br: card.cornerR(right)
 
+                // the mic or the screen in use: their glyphs lead the island, each in the colour the
+                // island's rim takes for it (red mic, amber screen), so the rim says what it means
+                Slot {
+                    shown: PrivState.on
+                    Hit {
+                        key: "priv"
+                        padX: 4
+                        spacing: 6
+                        Component.onCompleted: win.register(this)
+                        G { visible: PrivState.mics.length > 0; glyph: 0xF036C; color: Look.alert }
+                        G { visible: PrivState.capturing; glyph: 0xF0379; color: Look.urgent }
+                    }
+                    Sep {}
+                }
                 Hit {
                     key: "net"
                     Component.onCompleted: win.register(this)
@@ -376,28 +451,24 @@ Scope {
                             Rectangle { anchors.centerIn: parent; width: Math.max(0, parent.width - 3); height: width; radius: width / 2; color: Look.accent }
                         }
                     }
-                    // only the direction that's moving lights up; offline says so in the same room
+                    // only the direction that's moving lights up; offline says so in the same room; each
+                    // cell fits the widest a rate can be (NetState.short keeps it to four characters)
                     BT {
-                        width: rateM.advanceWidth("↓000k")
+                        width: rateM.cell("↓")
                         text: NetState.online ? "↓" + NetState.short(NetStats.down) : "offline"
                         color: NetState.online && NetStats.down >= 1000 ? Look.down : Look.faint
                         Behavior on color { Fade {} }
                     }
                     BT {
-                        width: rateM.advanceWidth("↑000k")
+                        width: rateM.cell("↑")
                         text: NetState.online ? "↑" + NetState.short(NetStats.up) : ""
                         color: NetStats.up >= 1000 ? Look.up : Look.faint
                         Behavior on color { Fade {} }
                     }
-                    FontMetrics { id: rateM; font.family: Look.sans; font.pixelSize: Look.barText; font.features: ({ tnum: 1 }) }
-                }
-                Slot {
-                    shown: PrivState.on
-                    Hit {
-                        key: "priv"
-                        padX: 4
-                        Component.onCompleted: win.register(this)
-                        G { glyph: PrivState.capturing ? 0xF0379 : 0xF036C; color: Look.alert }
+                    FontMetrics {
+                        id: rateM
+                        font.family: Look.sans; font.pixelSize: Look.barText; font.features: ({ tnum: 1 })
+                        function cell(a) { return Math.ceil(Math.max(advanceWidth(a + "000k"), advanceWidth(a + "0.0M"), advanceWidth(a + "000M"), advanceWidth(a + "0.0G"), a === "↓" ? advanceWidth("offline") : 0)) }
                     }
                 }
                 Sep {}
@@ -494,13 +565,14 @@ Scope {
                         }
                     }
                 }
+                // pinned tray apps stay in the bar (Settings.trayPinned): click brings the app up,
+                // right-click its menu in the card
                 Repeater {
                     model: SystemTray.items
                     Hit {
                         id: ti
                         required property SystemTrayItem modelData
-                        // Wi-Fi and Bluetooth have their own items and panels
-                        visible: modelData.status !== Status.Passive && modelData.id !== "nm-applet" && modelData.id !== "blueman"
+                        visible: Settings.trayPinned.includes(modelData.id) && modelData.status !== Status.Passive
                         key: "tray:" + modelData.id
                         property var arg: modelData
                         padX: 4
@@ -513,6 +585,22 @@ Scope {
                         onScrolled: s => modelData.scroll(s, false)
                         TrayIcon { item: ti.modelData }
                     }
+                }
+                // the tray as one drawer: a glyph and how many apps are in it (panels/Trays.qml);
+                // amber when one of them asks for attention
+                Hit {
+                    id: trays
+                    // what isn't pinned to the bar
+                    readonly property var items: SystemTray.items.values.filter(i => i.status !== Status.Passive && i.id !== "nm-applet" && i.id !== "blueman" && !Settings.trayPinned.includes(i.id))
+                    readonly property bool asks: items.some(i => i.status === Status.NeedsAttention)
+                    visible: items.length > 0
+                    key: "trays"
+                    padX: 5
+                    spacing: 3
+                    Component.onCompleted: win.register(this)
+                    onClicked: b => { if (b === Qt.LeftButton) win.toggle(this) }
+                    G { glyph: 0xF003B; color: trays.asks ? Look.urgent : Qt.alpha(Look.text, 0.86); font.pixelSize: 12 }
+                    BT { text: trays.items.length; color: trays.asks ? Look.urgent : Look.dim; font.weight: Font.DemiBold }
                 }
                 Sep {}
                 Hit {
@@ -882,6 +970,16 @@ Scope {
         running: high && !on
         onTriggered: on = true
         onHighChanged: if (!high) on = false
+    }
+
+    // the app behind a pinned reading, by its desktop name when it has one
+    component Culprit: BT {
+        property bool on
+        property var row
+        visible: on && !!row
+        text: row ? (Apps.entry(row[0])?.name ?? row[0]).split(" ")[0] : ""
+        color: Look.alert
+        opacity: 0.85
     }
 
     component Sep: Item {

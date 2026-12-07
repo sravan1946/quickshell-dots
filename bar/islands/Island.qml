@@ -71,6 +71,45 @@ Rectangle {
         opacity: 1 - isl.join
     }
 
+    // an alarm rim: the island's edge glows in each colour of `alarms` (the right island: red
+    // while the mic is recording, amber while the screen is shared), split side by side when
+    // there's more than one. Each slice is the whole rim clipped to its share, with room for the glow.
+    property var alarms: []
+    component RimSlice: Item {
+        id: sl
+        required property int index
+        required property var modelData
+        property bool glow
+        readonly property real from: index / isl.alarms.length
+        readonly property real to: (index + 1) / isl.alarms.length
+        x: isl.width * from - (from === 0 ? 14 : 0)
+        y: -14
+        width: isl.width * (to - from) + (from === 0 ? 14 : 0) + (to === 1 ? 14 : 0)
+        height: isl.height + 28
+        clip: true
+        opacity: 1 - 0.6 * isl.join
+        RectangularShadow {
+            visible: sl.glow
+            x: -sl.x; y: 14
+            width: isl.width; height: isl.height
+            radius: isl.radius
+            blur: 10
+            color: Qt.alpha(sl.modelData, 0.75)
+        }
+        Rectangle {
+            visible: !sl.glow
+            x: -sl.x; y: 14
+            width: isl.width; height: isl.height
+            topLeftRadius: isl.topLeftRadius; topRightRadius: isl.topRightRadius
+            bottomLeftRadius: isl.bottomLeftRadius; bottomRightRadius: isl.bottomRightRadius
+            color: "transparent"
+            border.width: 1.5
+            border.color: sl.modelData
+        }
+    }
+    Repeater { model: isl.alarms; RimSlice { glow: true; z: -1 } }
+    Repeater { model: isl.alarms; RimSlice { glow: false } }
+
     // light in the glass (Isle), under the contents
     readonly property alias deco: deco
     Item { id: deco; anchors.fill: parent }

@@ -82,6 +82,9 @@ Singleton {
         batteryWarn: 20,
         batteryLow: 10,
         batterySuspend: 5,
+
+        // tray apps kept in the bar beside the drawer (their ids); the rest live in the drawer
+        trayPinned: [],
     })
 
     // ---- live values (what everything binds to) ----
@@ -127,6 +130,7 @@ Singleton {
     property int    batteryWarn:   defaults.batteryWarn
     property int    batteryLow:    defaults.batteryLow
     property int    batterySuspend: defaults.batterySuspend
+    property var    trayPinned:    defaults.trayPinned
 
     // ---- persistence ----
     property bool loaded: false

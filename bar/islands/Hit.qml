@@ -9,6 +9,7 @@ Item {
 
     property string key: ""          // panel to open on hover, "" = none
     property bool tapOpens: true     // a finger tap opens the panel; false = it clicks instead (workspaces)
+    property bool hoverOpens: true   // false: resting the pointer on it opens nothing (it opens on click)
     property bool lit: false         // drawn in the accent (caffeine on, a toggle that's on)
     property bool wash: true         // the hover wash (workspaces colour their number instead)
     property real padX: 6
@@ -46,7 +47,7 @@ Item {
         // its lift would close the card; taps are handled below instead
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
         cursorShape: Qt.PointingHandCursor
-        onHoveredChanged: if (hit.ctl && hit.key) hovered ? hit.ctl.enter(hit) : hit.ctl.leave(hit)
+        onHoveredChanged: if (hit.ctl && hit.key && hit.hoverOpens) hovered ? hit.ctl.enter(hit) : hit.ctl.leave(hit)
     }
     property real wheel: 0
     MouseArea {
