@@ -22,6 +22,8 @@ import Quickshell.Services.Polkit
 // the same card, for ssh's passphrase or its yes/no questions, with the git command and remote
 // that set it off. Only sudo has a PAM hook to say how it went; for ssh the card goes on answer,
 // and comes back with "didn't work" if ssh asks again.
+// One card at a time: an askpass that asks while another request has the card waits in `queue`
+// and gets the card when it closes; a polkit request that takes the card puts its askpass back.
 Singleton {
     id: s
     readonly property AuthFlow flow: agent.flow
@@ -46,12 +48,25 @@ Singleton {
     property bool sudo: false
     property int sudoPid: 0
     property string fifo: ""           // the askpass waiting for an answer ("" if none is)
-    property bool cancelled: false
+    // pids you cancelled (Esc): whatever they ask next is refused unseen. Mid-finger, Esc drops the
+    // finger and sudo goes on to the askpass, which must not bring the card back.
+    // shortcut: the last 8, never cleared; a reused pid needs pid_max (4M) forks to come round
+    property var dropped: []
     property bool answered: false      // a password went back: another ask() means it was wrong
     property string prompt: ""         // what the askpass was asked ("[sudo] password for …:", ssh's)
     property string remote: ""         // host:repo, for ssh run by git
     property string mode: "secret"     // secret, text (a visible answer) or confirm (OK/Cancel)
     property string cwd: ""            // where the command runs, ~ for home
+    property var current: null         // the ask() on the card, to put back if polkit takes it
+    property var queue: []             // ask()s waiting for the card, oldest first
+    // shortcut: a queued askpass that gave up (300 s) still gets the card, until `alive` sees it gone (~1 s)
+    onShowingChanged: if (!showing) Qt.callLater(next)
+    function next() {
+        if (agent.isActive || showing || !queue.length) return
+        const a = queue[0]
+        queue = queue.slice(1)
+        take(a)
+    }
     readonly property bool hooked: app === "sudo"   // sudo-bar-hook reports the outcome
     // the prompt as a heading: "Passphrase for ~/.ssh/id_ed25519", "Password for sravan"
     readonly property string ask: {
@@ -65,6 +80,7 @@ Singleton {
         id: agent
         onAuthenticationRequestStarted: {
             doneT.stop()
+            if (s.sudo && s.fifo && s.current) { s.queue = [s.current].concat(s.queue); s.fifo = "" }
             s.sudo = false
             s.preview = ""
             s.ok = false
@@ -117,7 +133,7 @@ Singleton {
         if (flow) { flow.cancelAuthenticationRequest(); return }
         if (sudo) {
             // the askpass gets "C"; mid-finger, drop the finger so sudo gets to the askpass
-            cancelled = true
+            dropped = dropped.concat([sudoPid]).slice(-8)
             if (fifo) reply("C")
             else Quickshell.execDetached(["systemctl", "kill", "--no-ask-password", "--signal=SIGKILL", "fprintd.service"])
         }
@@ -132,21 +148,20 @@ Singleton {
             return
         }
         doneT.stop()
-        sudo = true; sudoPid = pid; fifo = ""; cancelled = false; answered = false
+        sudo = true; sudoPid = pid; fifo = ""; answered = false
         ok = false; fails = 0; skipping = false; preferPass = false; typed = ""
         app = (cmd.split(" ")[0] || "sudo").split("/").pop(); pkg = ""; found = false; icon = ""
         message = cmd.replace(/^\S*sudo(\s+-\S+)*\s+/, "").trim()
         action = ""; s.cwd = here; prompt = ""; remote = ""; mode = "secret"
         showing = true
     }
-    // the answer goes in the environment, not argv: /proc/*/environ is yours alone
-    function reply(line) {
-        answer.environment = { A: line }
-        answer.command = ["sh", "-c", '[ -p "$1" ] && printf "%s\\n" "$A" > "$1"', "sh", fifo]
-        fifo = ""
-        answer.running = true
+    // the answer goes in the environment, not argv: /proc/*/environ is yours alone. Detached, one
+    // per reply: a shared Process ignores a start while the last reply is still running
+    function reply(line) { send(fifo, line); fifo = "" }
+    function send(to, line) {
+        Quickshell.execDetached({ command: ["sh", "-c", '[ -p "$1" ] && printf "%s\\n" "$A" > "$1"', "sh", to],
+                                  environment: { A: line } })
     }
-    Process { id: answer }
     // sudo is gone (cancelled, or out of tries): whatever's showing for it goes. Polled, and
     // only while a sudo card is up
     Timer {
@@ -164,6 +179,19 @@ Singleton {
         id: ttyT
         interval: 1500
         onTriggered: if (s.sudo && !s.fifo && s.preview === "wait") { s.preview = ""; s.showing = false; s.sudo = false }
+    }
+
+    function take(a) {
+        // the same process asking again after an answer went back: that answer was wrong
+        const wrong = a.pid === sudoPid && answered, missed = fails
+        ttyT.stop()   // the askpass came: not a terminal sudo after all
+        sudoStart(a.pid, a.cmd, a.cwd)
+        current = a
+        prompt = a.prompt; remote = a.remote; mode = a.mode || "secret"
+        fifo = a.fifo
+        if (wrong) { fails = missed + 1; preview = "error" }
+        else preview = "pass"
+        skipping = false
     }
 
     // ---- who's asking: the policy file defining the action, its vendor, its package ----
@@ -195,25 +223,21 @@ Singleton {
         target: "auth"
         // from sudo-bar-hook (root's PAM, run as you)
         function sudo(stage: string, pid: int, cmd: string, cwd: string): void {
-            if (s.flow) return
-            if (stage === "finger") { s.sudoStart(pid, cmd, cwd); s.preview = "finger"; return }
-            if (!s.sudo || pid !== s.sudoPid || s.cancelled) return
+            if (s.flow || s.dropped.includes(pid)) return
+            if (stage === "finger") {
+                if (s.showing && pid !== s.sudoPid) return   // its askpass queues when it comes
+                s.sudoStart(pid, cmd, cwd); s.preview = "finger"; return
+            }
+            if (!s.sudo || pid !== s.sudoPid) return
             if (stage === "pass") { if (!s.fifo) { s.preview = "wait"; ttyT.restart() } }
             else if (stage === "ok") { s.ok = true; s.preview = "ok"; doneT.restart() }
         }
         // from bar-askpass: answer into `fifo`
         function ask(fifo: string, pid: int, cmd: string, cwd: string, prompt: string, remote: string, mode: string): void {
-            if (s.flow) { Quickshell.execDetached(["sh", "-c", 'echo C > "$1"', "sh", fifo]); return }
-            // the same process asking again after an answer went back: that answer was wrong
-            const wrong = pid === s.sudoPid && s.answered, missed = s.fails
-            ttyT.stop()   // the askpass came: not a terminal sudo after all
-            s.sudoStart(pid, cmd, cwd)
-            s.prompt = prompt; s.remote = remote; s.mode = mode || "secret"
-            s.fifo = fifo
-            if (s.cancelled) { s.reply("C"); return }
-            if (wrong) { s.fails = missed + 1; s.preview = "error" }
-            else s.preview = "pass"
-            s.skipping = false
+            if (s.dropped.includes(pid)) { s.send(fifo, "C"); return }
+            const a = { fifo, pid, cmd, cwd, prompt, remote, mode }
+            if (s.flow || (s.showing && pid !== s.sudoPid)) s.queue = s.queue.concat([a])
+            else s.take(a)
         }
         function preview(stage: string): void {
             if (s.flow || s.sudo) return

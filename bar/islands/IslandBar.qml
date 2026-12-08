@@ -65,6 +65,7 @@ Scope {
             Region { item: centre.hitBox }
             Region { item: right.hitBox }
             Region { item: card.open || card.closing ? card : null }
+            Region { item: authCard.open || authCard.closing ? authCard : null }
             Region { item: win.pinned ? bar : null }   // a tapped-open card: the whole screen, so a tap anywhere else closes it
         }
 
@@ -130,11 +131,14 @@ Scope {
             interval: 160
             onTriggered: if (!win.pinned && !cardHover.hovered && !(win.hot?.hovered ?? false)) win.hide()
         }
-        // an authentication prompt stays until it is answered or cancelled: hover, clicks and
-        // other drops don't move the card away from it
-        readonly property bool authing: card.key === "auth" && AuthState.showing
+        // an authentication prompt has a card of its own (authCard, out of the clock) that stays
+        // until it is answered or cancelled; meanwhile hover cards stay shut, and `card` takes only
+        // what drops out of the right island (notifications, levels), never the clock's island
+        readonly property bool authing: authCard.open
         function show(h, sticky) { if (authing) return; card.attach(h); if (sticky) leaveT.stop() }
-        function hide() { pinned = false; if (!authing) card.detach() }
+        function hide() { pinned = false; card.detach() }
+        // the card hanging from island i (each island takes at most one)
+        function cardOn(i) { return authCard.shown && authCard.isl === i ? authCard : card }
         function toggle(h) { card.open && hot === h ? hide() : show(h) }
 
         // ---- the beat: each kick's wave leaves from the music (Wave; the window border too, BeatGlow) ----
@@ -169,11 +173,11 @@ Scope {
             Island {
                 id: left
                 align: "left"
-                join: card.joinOf(left)
-                card: card
+                join: win.cardOn(left).joinOf(left)
+                card: win.cardOn(left)
                 neighbours: [centre, right]
-                bl: card.cornerL(left)
-                br: card.cornerR(left)
+                bl: win.cardOn(left).cornerL(left)
+                br: win.cardOn(left).cornerR(left)
                 // each kick flexes the glass round the music: a bulge that wobbles back over ~0.4 s,
                 // and a flash on the rim in the cover's colour
                 glint: Qt.lighter(Player.c1, 1.25)
@@ -324,11 +328,11 @@ Scope {
             Island {
                 id: centre
                 align: "center"
-                join: card.joinOf(centre)
-                card: card
+                join: win.cardOn(centre).joinOf(centre)
+                card: win.cardOn(centre)
                 neighbours: [left, right]
-                bl: card.cornerL(centre)
-                br: card.cornerR(centre)
+                bl: win.cardOn(centre).cornerL(centre)
+                br: win.cardOn(centre).cornerR(centre)
 
                 Hit {
                     key: "caf"
@@ -433,12 +437,12 @@ Scope {
                 id: right
                 align: "right"
                 alarms: [PrivState.mics.length > 0 ? Look.alert : null, PrivState.capturing ? Look.urgent : null].filter(c => c)
-                join: card.joinOf(right)
-                card: card
+                join: win.cardOn(right).joinOf(right)
+                card: win.cardOn(right)
                 neighbours: [left, centre]
                 marks: [micMark, castMark]      // they bud off as droplets of the island's glass
-                bl: card.cornerL(right)
-                br: card.cornerR(right)
+                bl: win.cardOn(right).cornerL(right)
+                br: win.cardOn(right).cornerR(right)
 
                 // the mic or the screen in use: their glyphs lead the island, each in the colour the
                 // island's rim takes for it (red mic, amber screen), so the rim says what it means
@@ -785,6 +789,8 @@ Scope {
 
         // ---------------- the card ----------------
         Card { id: card; ctl: win; islands: [left, centre, right] }
+        QtObject { id: authCtl; property Item hot: null }   // the auth card's own: it mustn't move win.hot
+        Card { id: authCard; ctl: authCtl; islands: [left, centre, right] }
         Wall { id: wallItem }
         // Hyprland blurs this surface only while a card is out: it is full-screen and redraws with
         // every music frame, and a standing blur re-blurred the whole screen each frame (~7 GPU
@@ -792,16 +798,22 @@ Scope {
         function blur(on) {
             Quickshell.execDetached(["hyprctl", "eval", `hl.layer_rule({name="islands_blur", match={namespace="^islands$"}, blur=${on}, ignore_alpha=0.4, no_anim=true})`])
         }
-        Connections { target: card; function onShownChanged() { win.blur(card.shown) } }
+        readonly property bool anyCard: card.shown || authCard.shown
+        onAnyCardChanged: blur(anyCard)
         // the beatglow plugin keeps the window-border glow out from under the card (where it
         // showed through and read as the bar's wave coming down the card from the wrong side):
         // the box the card is heading for, a little wider for its necks, until it has closed. It
         // reaches up to the screen edge: the glow's bloom rises above the window into the strip
         // behind the islands, and the blur (on while a card is out) smeared that into the card
+        // shortcut: beatglow keeps one box per monitor, so with both cards out it's the box round
+        // the two (the glow also stays out of the gap between them); a box each needs the plugin to take several
         function mask() {
-            const s = scope.modelData, m = 6
-            Quickshell.execDetached(["hyprctl", "beatglow", "mask", s.name].concat(card.shown ? [
-                s.x + card.targetX - m, s.y, card.targetW + 2 * m, Look.top + Look.h + card.targetH + m, 20 + m].map(String) : []))
+            const s = scope.modelData, m = 6, cs = [card, authCard].filter(c => c.shown)
+            if (!cs.length) { Quickshell.execDetached(["hyprctl", "beatglow", "mask", s.name]); return }
+            const x0 = Math.min(...cs.map(c => c.targetX)), x1 = Math.max(...cs.map(c => c.targetX + c.targetW))
+            const h = Math.max(...cs.map(c => c.targetH))
+            Quickshell.execDetached(["hyprctl", "beatglow", "mask", s.name].concat([
+                s.x + x0 - m, s.y, x1 - x0 + 2 * m, Look.top + Look.h + h + m, 20 + m].map(String)))
         }
         Connections {
             target: card
@@ -810,9 +822,18 @@ Scope {
             function onTargetWChanged() { if (card.shown) Qt.callLater(win.mask) }
             function onTargetHChanged() { if (card.shown) Qt.callLater(win.mask) }
         }
+        Connections {
+            target: authCard
+            function onShownChanged() { Qt.callLater(win.mask) }
+            function onTargetXChanged() { if (authCard.shown) Qt.callLater(win.mask) }
+            function onTargetWChanged() { if (authCard.shown) Qt.callLater(win.mask) }
+            function onTargetHChanged() { if (authCard.shown) Qt.callLater(win.mask) }
+        }
         // each kick's wave, over everything (Wave.qml): a strip over the islands, and a box round
         // the card below it while one is out (each draws only its own pixels: no overlap)
-        Wave { islands: [left, centre, right]; card: card; originX: win.beatX; width: bar.width; height: Look.top + Look.h + 4 }
+        // shortcut: wave.frag follows one card; with both out the strip follows `card`, so the
+        // light along the bar doesn't detour round the auth card (its own box still lights it)
+        Wave { islands: [left, centre, right]; card: card.shown || !authCard.shown ? card : authCard; originX: win.beatX; width: bar.width; height: Look.top + Look.h + 4 }
         Wave {
             islands: [left, centre, right]; card: card; originX: win.beatX
             on: card.shown
@@ -820,6 +841,14 @@ Scope {
             y: Look.top + Look.h + 4
             width: card.width + 96
             height: Math.max(0, card.height - 2)
+        }
+        Wave {
+            islands: [left, centre, right]; card: authCard; originX: win.beatX
+            on: authCard.shown
+            x: authCard.x - 48
+            y: Look.top + Look.h + 4
+            width: authCard.width + 96
+            height: Math.max(0, authCard.height - 2)
         }
         HoverHandler {
             id: cardHover
@@ -862,7 +891,7 @@ Scope {
         Connections {
             target: ClipState
             function onCopied() {
-                if (!levels.armed || !win.visible || Hyprland.focusedMonitor?.name !== scope.modelData.name) return
+                if (!levels.armed || !win.visible || Hyprland.focusedMonitor?.name !== scope.modelData.name || win.authing) return
                 if (card.open && card.key !== "clip") return
                 card.attach(win.hits.cal, "clip")
                 clipT.restart()
@@ -925,7 +954,6 @@ Scope {
         // they go back up the popup time after the last arrived, never while the pointer is on them
         function dropIfAny() {
             if (!NoteState.drops.length || !visible || Hyprland.focusedMonitor?.name !== scope.modelData.name) return
-            if (card.key === "auth") return
             // a critical one interrupts another card, unless the pointer is on it
             if (card.open && card.key !== "toast" && !(NoteState.holding && !cardHover.hovered)) return
             card.attach(bell, "toast")
@@ -952,10 +980,13 @@ Scope {
         Connections {
             target: AuthState
             function onShowingChanged() {
-                if (!AuthState.showing) { if (card.key === "auth") card.detach(); return }
+                if (!AuthState.showing) { authCard.detach(); return }
                 const f = Hyprland.focusedMonitor?.name
                 const here = f ? f === scope.modelData.name : scope.modelData === Quickshell.screens[0]
-                if (here) card.attach(win.hits.cal, "auth")
+                if (!here) return
+                // what's out stays only if it's a drop off the right island (a notification, a level)
+                if (card.open && card.key !== "toast" && !card.key.startsWith("level")) win.hide()
+                authCard.attach(win.hits.cal, "auth")
             }
         }
 
