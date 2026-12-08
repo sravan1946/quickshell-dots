@@ -146,10 +146,11 @@ Item {
         // (the card's fill uses none of these: they are the islands' neighbours and wallpaper)
         property vector4d n0; property vector4d n0R; property vector4d n1; property vector4d n1R
         property vector4d near; property vector4d wallMap; property vector4d tint
-        property real join; property real vivid
+        property vector4d swell; property vector4d glint   // (the island's kick: not the card's)
+        property real join; property real vivid; property real special
         property Item wall: null
         property real unit: Look.glassUnit
-        fragmentShader: Qt.resolvedUrl("../shaders/island.frag.qsb?v=93783b7f")
+        fragmentShader: Qt.resolvedUrl("../shaders/island.frag.qsb?v=067fd3e8")
     }
 
     Item {

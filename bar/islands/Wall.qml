@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import qs
 
 // The wallpaper the islands' clear glass refracts (shaders/island.frag), loaded once per screen:
@@ -18,6 +19,22 @@ Item {
     readonly property real sh: QsWindow.window?.height ?? 0
     readonly property vector2d uv: Qt.vector2d(1 / Math.max(sw, 1), dpr / Math.max(img.sourceClipRect.height, 1))
     visible: false
+
+    // 0..1 while a special workspace is out on this screen: Hyprland then blurs and dims
+    // (dim_special) everything behind it, wallpaper included, so the glass does the same
+    readonly property var monitor: QsWindow.window?.monitor ?? null
+    property bool specialOpen: !!monitor?.lastIpcObject?.specialWorkspace?.name
+    property real special: specialOpen ? 1 : 0
+    Behavior on special { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    Connections {
+        target: Hyprland
+        // activespecial>>NAME,MONITOR (an empty NAME: closed)
+        function onRawEvent(e) {
+            if (e.name !== "activespecial") return
+            const i = e.data.lastIndexOf(",")
+            if (e.data.slice(i + 1) === w.monitor?.name) w.specialOpen = i > 0
+        }
+    }
 
     // the picture's shape, from a tiny decode: whether it is wider than the screen decides which
     // side covers

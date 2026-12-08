@@ -22,7 +22,9 @@
 // The island's end can pinch off droplets of its own glass (engine.ts BUD): d0..d2 (x, y, radius,
 // bridge softness in px) melt into the island's box, which the card's canvas takes the same way.
 // Lengths in the shading are design units of the reference's 120-high lens: `unit` px each.
-// Each kick's wave round the outline is wave.frag's (islands/Wave.qml), drawn over this.
+// Each kick also flexes the glass round the music (`swell`, mode 0): it bulges, magnifying what's
+// behind it, steepening its bevel and pushing its outline out a few px, then wobbles back; the rim
+// there catches the cover's light (`glint`), mostly as a sheen inside the bevel, with a faint bloom outside. Each kick's wave round the outline is wave.frag's (islands/Wave.qml), drawn over this.
 // Rebuild after editing: shaders/build.sh
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -54,11 +56,15 @@ layout(std140, binding = 0) uniform buf {
     float join;       // 0..1 how much the card hangs from the island
     float shadow;     // 0..1 the card's drop shadow (mode 1)
     float vivid;      // saturation of what shows through
+    float special;    // 0..1 a special workspace is out: what shows through is blurred and dimmed like Hyprland's
+    vec4 swell;       // the kick's flex: centre x in canvas px, half-width px, bulge (signed: it wobbles), light 0..1
+    vec4 glint;       // the light the rim catches on a kick (the cover's colour)
 };
 layout(binding = 1) uniform sampler2D wall;
 
 // everything below in design units, from the island's centre
 vec4 gI, gB, gN0, gN1;     // centre x, y and half size
+vec3 gKick;                // the kick's flex: centre x, half-width, how far the outline swells (design units)
 vec4 gIR, gBR, gNR0, gNR1, gD0, gD1, gD2;     // droplets: centre, radius, softness
 float gGoo, gK0, gK1;
 
@@ -81,6 +87,7 @@ float melt(float a, float b, float k) {
 // the island: its body melted with its droplets
 float isleShape(vec2 p) {
     float s = box(p, gI, gIR);
+    if (gKick.z != 0.0) { float k = (p.x - gKick.x) / gKick.y; s -= gKick.z * exp(-k * k); }
     if (gD0.z > 0.0) s = melt(length(p - gD0.xy) - gD0.z, s, gD0.w);
     if (gD1.z > 0.0) s = melt(length(p - gD1.xy) - gD1.z, s, gD1.w);
     if (gD2.z > 0.0) s = melt(length(p - gD2.xy) - gD2.z, s, gD2.w);
@@ -109,8 +116,8 @@ float bump(float d, float bevel) {
 // the wallpaper at a canvas px, `lod` mips down
 vec3 behind(vec2 at, float lod) {
     vec2 uv = clamp((wallMap.xy + at) * wallMap.zw, vec2(0.0005), vec2(0.9995));
-    vec4 c = textureLod(wall, uv, lod);
-    return c.rgb + (1.0 - c.a) * fill.rgb;
+    vec4 c = textureLod(wall, uv, lod + special * 3.0);
+    return (c.rgb + (1.0 - c.a) * fill.rgb) * (1.0 - 0.3 * special);   // 0.3: dim_special in hypr/lua/defaults.lua
 }
 const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
 
@@ -134,6 +141,13 @@ void main() {
     gD0 = d0.z > 0.0 ? vec4((d0.xy - C) * inv, d0.z * inv, max(d0.w * inv, 1e-3)) : vec4(0.0);
     gD1 = d1.z > 0.0 ? vec4((d1.xy - C) * inv, d1.z * inv, max(d1.w * inv, 1e-3)) : vec4(0.0);
     gD2 = d2.z > 0.0 ? vec4((d2.xy - C) * inv, d2.z * inv, max(d2.w * inv, 1e-3)) : vec4(0.0);
+    // the outline swells up to 3 px round the music on a kick (and dips as it wobbles back)
+    gKick = vec3((swell.x - C.x) * inv, max(swell.y, 1.0) * inv, mode < 0.5 ? 3.0 * swell.z * inv : 0.0);
+    float kx = (px.x - swell.x) / max(swell.y, 1.0);
+    float bell = mode < 0.5 ? exp(-kx * kx) : 0.0;
+    float bulge = swell.z * bell;              // signed: overshoots back
+    float flash = swell.w * bell;
+    vec3 kc = mix(glint.rgb, vec3(1.0), 0.35 * flash);
 
     // what this canvas draws: the island's own edge and its bridges (mode 0), the merged card
     // minus the island (mode 1)
@@ -159,6 +173,13 @@ void main() {
     float shade = 0.0;
     if (mode > 0.5) shade = 0.5 * shadow * (1.0 - smoothstep(-22.0, 8.0, selfShape(local - vec2(0.0, 14.0 * inv)) * unit))
         * (1.0 - clamp(0.5 - mine * devPx, 0.0, 1.0));
+    // the kick's bloom, just outside the rim round the music
+    if (cov <= 0.0 && flash > 0.002) {
+        float out_ = max(neigh(local, isleShape(local)) * unit, 0.0);
+        float b = 0.22 * flash * exp(-out_ / 5.0);
+        fragColor = vec4(kc * b, b) * qt_Opacity;
+        return;
+    }
     if (cov <= 0.0 && shade <= 0.0) { fragColor = vec4(0.0); return; }
     if (cov <= 0.0) { fragColor = vec4(0.0, 0.0, 0.0, shade) * qt_Opacity; return; }
 
@@ -173,6 +194,8 @@ void main() {
     vec3 normal = normalize(vec3(-grad * 42.0, 1.0));
     float depth = clamp(1.0 - h, 0.0, 1.0);
     float edge = 1.0 - smoothstep(0.0, bevel * 0.35, -dist);
+    // the kick steepens the bevel round the music
+    normal = normalize(vec3(-grad * 42.0 * (1.0 + 0.9 * bulge), 1.0));
     vec2 dir = normalize(vec2(sx - dist, sy - dist) + 1e-6);
     float ny = local.y / gI.w;
     float nx = local.x / gI.z;
@@ -183,7 +206,9 @@ void main() {
         // refraction: bend inwards at the rim (refract 44), colours split by 0.12 * 0.35, a mip
         // blur from 0.35 in the middle to 2.2 at the rim (levels are in device px: shifted by
         // the reference's 2.27 device px per design unit)
-        vec2 bend = -dir * 44.0 * pow(edge, 1.6) * unit;
+        vec2 bend = -dir * 44.0 * pow(edge, 1.6) * unit * (1.0 + 1.3 * bulge);
+        // the bulge magnifies: look up nearer its centre
+        bend += (vec2(swell.x, C.y) - px) * 0.12 * bulge;
         float split = 0.12 * 0.35;
         float lod = max(mix(0.35, 2.2, pow(edge, 1.3)) + log2(max(devPx / 2.27, 1e-3)), 0.0);
         glass = vec3(behind(px + bend * (1.0 + split), lod).r, behind(px + bend, lod).g, behind(px + bend * (1.0 - split), lod).b);
@@ -229,9 +254,16 @@ void main() {
     float studio = right * right * fall * 0.9 + down * down * 0.2 + left * left * 0.55;
     vec3 rimCol = mix(vec3(1.0), vec3(0.6), left * 0.85);
     vec3 lit = rimCol * (rimLine * studio * 0.55 + fresnel * right * 0.02);
+    // the kick's light: the whole rim round the bulge, a sheen off the steepened bevel, white-hot
+    // at its peak
+    // brightest where the glass is lit already (studio: right and below), mostly as a soft sheen
+    // inside the bevel rather than a line round it
+    float sheen = smoothstep(bevel * -0.45, bevel * -0.03, dist) * (1.0 - smoothstep(bevel * -0.03, 0.0, dist));
+    lit += kc * flash * (rimLine * (0.25 + 0.9 * studio) + sheen * (0.12 + 0.3 * studio) + fresnel * 0.25);
 
     // caustic: warm light gathering inside the bottom edge
     lit += vec3(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, depth) * down * 0.08;
+    lit += kc * smoothstep(0.6, 0.98, depth) * down * 0.3 * flash;
 
     // premultiplied: the fill at its alpha, the light on top of it (it makes the pixel more opaque)
     vec3 rgb = clamp(glass, 0.0, 1.0) * alpha + lit;

@@ -22,6 +22,10 @@ Rectangle {
     property Item card: null                 // the bar's card: it shades as one body with this island
     property var neighbours: []              // the other islands, which melt into this one when near
     property var marks: []                   // up to three items that bud off its left end as droplets
+    // a kick flexing the glass (island.frag `swell`): centre x and half-width in this island's
+    // coordinates, the bulge (signed: it wobbles back) and its light 0..1, and the light's colour
+    property vector4d kick: Qt.vector4d(0, 0, 0, 0)
+    property color glint: "white"
     default property alias content: row.data
     readonly property alias row: row
     readonly property real pad: 3
@@ -159,8 +163,11 @@ Rectangle {
         property real dpr: isl.dpr
         property real unit: Look.glassUnit
         property real vivid: Look.glassVivid
+        property real special: wallItem?.special ?? 0
         property vector4d fill: Qt.vector4d(Look.glassCard.r, Look.glassCard.g, Look.glassCard.b, Look.glassCard.a)
         property vector4d tint: Qt.vector4d(Look.glassTint.r, Look.glassTint.g, Look.glassTint.b, Look.glassTint.a)
+        property vector4d swell: Qt.vector4d(isl.kick.x + mx, isl.kick.y, isl.kick.z, isl.kick.w)
+        property vector4d glint: Qt.vector4d(isl.glint.r, isl.glint.g, isl.glint.b, 1)
 
         // COHESION: the bridge to a neighbour begins once the gap is under the softness and is
         // whole at half of it
@@ -181,7 +188,7 @@ Rectangle {
         property vector4d n1: kb > 0 ? Qt.vector4d(nb.x - ox, nb.y - oy, nb.width, nb.height) : zero
         property vector4d n1R: kb > 0 ? Qt.vector4d(nb.topLeftRadius, nb.topRightRadius, nb.bottomRightRadius, nb.bottomLeftRadius) : zero
 
-        fragmentShader: Qt.resolvedUrl("../shaders/island.frag.qsb?v=93783b7f")
+        fragmentShader: Qt.resolvedUrl("../shaders/island.frag.qsb?v=067fd3e8")
     }
     RectangularShadow {
         z: -1

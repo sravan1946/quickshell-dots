@@ -174,6 +174,18 @@ Scope {
                 neighbours: [centre, right]
                 bl: card.cornerL(left)
                 br: card.cornerR(left)
+                // each kick flexes the glass round the music: a bulge that wobbles back over ~0.4 s,
+                // and a flash on the rim in the cover's colour
+                glint: Qt.lighter(Player.c1, 1.25)
+                kick: {
+                    const a = Visualizer.t - Visualizer.beatAts.x, s = Visualizer.beatPows.x
+                    // (not while the card hangs from this island: its copy of the island doesn't flex)
+                    if (!media.shown || !Settings.beatEffects || !Visualizer.active || a < 0 || a > 0.8 || left.join > 0) return Qt.vector4d(0, 0, 0, 0)
+                    const rise = Math.min(1, a / 0.02)
+                    return Qt.vector4d(left.row.x + media.x + mediaHit.x + mediaHit.width / 2, mediaHit.width / 2 + 24,
+                                       0.9 * s * rise * Math.exp(-a / 0.15) * Math.cos(a * 24),
+                                       s * rise * Math.exp(-a / 0.2))
+                }
                 Isle { parent: left.deco; island: left
                     // the music's own light, under the media item
                     eq: media.shown ? Qt.vector2d(left.row.x + media.x + mediaHit.x, left.row.x + media.x + mediaHit.x + mediaHit.width) : Qt.vector2d(0, 0)
@@ -771,19 +783,6 @@ Scope {
             }
         }
 
-        // a new notification: the bar leans in towards the bell and a ripple runs out along the
-        // islands (Ripple). The loader is active only while it plays; the card draws over it.
-        Loader {
-            id: ripple
-            active: false
-            sourceComponent: Ripple { content: bar; onFinished: ripple.active = false }
-            function play() {
-                active = true
-                const c = bell.mapToItem(bar, bell.width / 2, bell.height / 2)
-                item.play(c.x, c.y)
-            }
-        }
-
         // ---------------- the card ----------------
         Card { id: card; ctl: win; islands: [left, centre, right] }
         Wall { id: wallItem }
@@ -930,7 +929,6 @@ Scope {
             // a critical one interrupts another card, unless the pointer is on it
             if (card.open && card.key !== "toast" && !(NoteState.holding && !cardHover.hovered)) return
             card.attach(bell, "toast")
-            ripple.play()
             toastT.restart()
         }
         onVisibleChanged: dropIfAny()
