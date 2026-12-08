@@ -18,11 +18,16 @@ Singleton {
     }
 
     // CLIPBOARD_STATE: data, nil (emptied, e.g. its app quit) or sensitive (KeePassXC & co.)
+    // The watch can fire with an unchanged selection (focusing ZapZap does it, even for a
+    // screenshot's wl-copy): no copy, so skipped by its hash.
     Process {
         id: watch
         running: true
         command: ["wl-paste", "--watch", "sh", "-c", `
-            cat >/dev/null
+            h=$({ echo "$CLIPBOARD_STATE"; cat; } | md5sum)
+            f="$XDG_RUNTIME_DIR/bar-clip-last"
+            [ "$h" = "$(cat "$f" 2>/dev/null)" ] && exit 0
+            echo "$h" > "$f"
             case $CLIPBOARD_STATE in
                 sensitive) echo s ;;
                 data) case $(wl-paste -l) in
